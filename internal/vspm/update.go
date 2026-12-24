@@ -8,8 +8,8 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
-	"github.com/jrick/wsrpc/v2"
 	mondtypes "github.com/monetarium/monetarium-node/rpc/jsonrpc/types"
 	"github.com/monetarium/monetarium-vsp/database"
 	"github.com/monetarium/monetarium-vsp/rpc"
@@ -96,12 +96,17 @@ func (v *Vspm) updateUnconfirmed(ctx context.Context, mondClient *rpc.MondRPC) {
 
 		tktTx, err := mondClient.GetRawTransaction(ticket.Hash)
 		if err != nil {
-			// ErrNoTxInfo here probably indicates a tx which was never mined
-			// and has been removed from the mempool. For example, a ticket
-			// purchase tx close to an sdiff change, or a ticket purchase tx
-			// which expired. Remove it from the db.
-			var e *wsrpc.Error
-			if errors.As(err, &e) && e.Code == rpc.ErrNoTxInfo {
+			// If mond does not know the ticket, it probably was never mined and
+			// has been removed from the mempool. For example, a ticket purchase tx
+			// close to an sdiff change, or a ticket purchase tx which expired. But
+			// it can also mean that mond was restarted and lost its mempool, so
+			// only remove the ticket from the db after some time. Until then the
+			// fee tx and the alternate signing address are needed if it is mined.
+			if rpc.IsNoTxInfo(err) {
+				if time.Since(time.Unix(ticket.FeeExpiration, 0)) < unknownTicketRetention {
+					continue
+				}
+
 				v.log.Infof("Removing unconfirmed ticket from db - no information available "+
 					"about transaction (ticketHash=%s)", ticket.Hash)
 
@@ -109,6 +114,7 @@ func (v *Vspm) updateUnconfirmed(ctx context.Context, mondClient *rpc.MondRPC) {
 				if err != nil {
 					v.log.Errorf("%s: db.DeleteTicket error (ticketHash=%s): %v",
 						funcName, ticket.Hash, err)
+					continue
 				}
 
 				// This will not error if an alternate signing address does not

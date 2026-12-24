@@ -231,6 +231,27 @@ func testTicketFeeExpired(t *testing.T) {
 	}
 }
 
+func testUnconfirmedTickets(t *testing.T) {
+	unconfirmed, confirmed := exampleTicket(), exampleTicket()
+	confirmed.Confirmed = true
+	for _, ticket := range []Ticket{unconfirmed, confirmed} {
+		if err := db.InsertNewTicket(ticket); err != nil {
+			t.Fatalf("error storing ticket in database: %v", err)
+		}
+	}
+
+	got, err := db.GetUnconfirmedTickets()
+	if err != nil {
+		t.Fatalf("error getting unconfirmed tickets: %v", err)
+	}
+
+	// The other fields should not be loaded.
+	want := TicketList{{Hash: unconfirmed.Hash, FeeExpiration: unconfirmed.FeeExpiration}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("expected %+v, got %+v", want, got)
+	}
+}
+
 func testFilterTickets(t *testing.T) {
 	// Insert a ticket.
 	ticket := exampleTicket()

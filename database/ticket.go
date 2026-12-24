@@ -394,11 +394,26 @@ func (vdb *VspDatabase) CountTickets() (int64, int64, int64, int64, error) {
 	return voting, voted, expired, missed, err
 }
 
-// GetUnconfirmedTickets returns tickets which are not yet confirmed.
+// GetUnconfirmedTickets returns tickets which are not yet confirmed. Only their
+// Hash and FeeExpiration are set.
 func (vdb *VspDatabase) GetUnconfirmedTickets() (TicketList, error) {
-	return vdb.filterTickets(func(t *bolt.Bucket) bool {
-		return !bytesToBool(t.Get(confirmedK))
+	var tickets TicketList
+	err := vdb.db.View(func(tx *bolt.Tx) error {
+		ticketBkt := tx.Bucket(vspBktK).Bucket(ticketBktK)
+
+		return ticketBkt.ForEachBucket(func(k []byte) error {
+			tktBkt := ticketBkt.Bucket(k)
+			if !bytesToBool(tktBkt.Get(confirmedK)) {
+				tickets = append(tickets, Ticket{
+					Hash:          string(tktBkt.Get(hashK)),
+					FeeExpiration: bytesToInt64(tktBkt.Get(feeExpirationK)),
+				})
+			}
+			return nil
+		})
 	})
+
+	return tickets, err
 }
 
 // GetPendingFees returns tickets which are confirmed and have a fee tx which is

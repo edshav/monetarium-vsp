@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/decred/slog"
 	"github.com/jrick/wsrpc/v2"
@@ -353,6 +354,69 @@ func TestUpdateUnconfirmedFeeReceived(t *testing.T) {
 	if !got.Confirmed || got.FeeTxHash != testFeeHash || got.FeeTxStatus != database.FeeReceieved {
 		t.Fatalf("expected confirmed ticket with received fee, got confirmed=%t, hash=%q, status=%q",
 			got.Confirmed, got.FeeTxHash, got.FeeTxStatus)
+	}
+}
+
+// TestUpdateUnconfirmedUnknown ensures that an unconfirmed ticket which is
+// unknown to mond is removed only some time after its fee expired, and that its
+// alternate signing address is kept as long as the ticket.
+func TestUpdateUnconfirmedUnknown(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		lookupErr error
+		status    database.FeeStatus
+		expired   time.Duration
+		wantKept  bool
+	}{
+		"fee received, not expired":  {errNoTxInfo, database.FeeReceieved, -time.Hour, true},
+		"fee received, just expired": {errNoTxInfo, database.FeeReceieved, time.Hour, true},
+		"fee received, almost old":   {errNoTxInfo, database.FeeReceieved, unknownTicketRetention - time.Hour, true},
+		"fee received, old":          {errNoTxInfo, database.FeeReceieved, unknownTicketRetention + time.Hour, false},
+		"no fee, just expired":       {errNoTxInfo, database.NoFee, time.Hour, true},
+		"no fee, old":                {errNoTxInfo, database.NoFee, unknownTicketRetention + time.Hour, false},
+		"connection lost, old":       {errConnLost, database.FeeReceieved, unknownTicketRetention + time.Hour, true},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			v := newTestVspm(t, test.status)
+			ticket := getTestTicket(t, v)
+			ticket.Confirmed = false
+			ticket.FeeExpiration = time.Now().Add(-test.expired).Unix()
+			if err := v.db.UpdateTicket(ticket); err != nil {
+				t.Fatal(err)
+			}
+			err := v.db.InsertAltSignAddr(testTicketHash, &database.AltSignAddrData{
+				AltSignAddr: "addr", Req: "req", ReqSig: "reqsig", Resp: "resp", RespSig: "respsig",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			mond := &testMond{lookupErrs: map[string]error{testTicketHash: test.lookupErr}}
+			v.updateUnconfirmed(t.Context(), &rpc.MondRPC{Caller: mond})
+
+			got, found, err := v.db.GetTicketByHash(testTicketHash)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if found != test.wantKept {
+				t.Fatalf("expected ticket kept=%t, got %t", test.wantKept, found)
+			}
+			if found && (got.FeeTxHex != testFeeHex || got.FeeTxStatus != test.status) {
+				t.Fatalf("fee tx changed: hex=%q, status=%q", got.FeeTxHex, got.FeeTxStatus)
+			}
+			altSignAddr, err := v.db.AltSignAddrData(testTicketHash)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (altSignAddr != nil) != test.wantKept {
+				t.Fatalf("expected alternate signing address kept=%t, got %v", test.wantKept, altSignAddr)
+			}
+		})
 	}
 }
 
