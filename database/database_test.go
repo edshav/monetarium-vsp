@@ -74,6 +74,7 @@ func TestDatabase(t *testing.T) {
 		"testInsertNewTicket":   testInsertNewTicket,
 		"testGetTicketByHash":   testGetTicketByHash,
 		"testUpdateTicket":      testUpdateTicket,
+		"testSetFeeTxStatus":    testSetFeeTxStatus,
 		"testTicketFeeExpired":  testTicketFeeExpired,
 		"testFilterTickets":     testFilterTickets,
 		"testCountTickets":      testCountTickets,
